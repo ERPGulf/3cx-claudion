@@ -196,7 +196,7 @@ app_license = "mit"
 
 # Request Events
 # ----------------
-# before_request = ["claudion_3cx.utils.before_request"]
+before_request = ["claudion_3cx.claudion_3cx.calls.log_request_source"]
 # after_request = ["claudion_3cx.utils.after_request"]
 
 # Job Events
@@ -242,3 +242,8 @@ app_license = "mit"
 # 	"Logging DocType Name": 30  # days to retain logs
 # }
 
+fixtures = [
+    {"dt": "Custom Field", "filters": {"module": "claudion_3cx"}}
+
+    #    {"dt": "Page", "filters": {"module": "Zatca Erpgulf"}}
+]
