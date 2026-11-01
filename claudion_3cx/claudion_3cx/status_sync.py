@@ -204,7 +204,7 @@ def sync_extension_status():
     users = xapi_get(
         "/xapi/v1/Users",
         params={
-            "$select": "Number,FirstName,LastName,EmailAddress,CurrentProfileName,IsRegistered," + QUEUE_FIELD
+            "$select": "Id,Number,FirstName,LastName,EmailAddress,CurrentProfileName,IsRegistered,Enabled,AIAgent," + QUEUE_FIELD
         },
     ).get("value", [])
 
@@ -223,18 +223,22 @@ def sync_extension_status():
         email = (user.get("EmailAddress") or "").strip() or None
 
         raw_profile = user.get("CurrentProfileName") or ""
+        mapped_profile = CUSTOM_STATUS_LABELS.get(raw_profile, raw_profile)
         is_registered = bool(user.get("IsRegistered"))
+
+        force_available = False
 
         if extension in busy_extensions:
             profile_name = "On a Call"
         else:
-            profile_name = CUSTOM_STATUS_LABELS.get(raw_profile, raw_profile)
+            profile_name = mapped_profile
 
         employee = None
         if email:
             employee = frappe.db.get_value("Employee", {"user_id": email}, "name")
 
         qs = normalize_queue_status(user.get(QUEUE_FIELD))
+        target_queue_status = None
 
         frappe.db.savepoint("cx3_ext")
         try:
@@ -242,20 +246,56 @@ def sync_extension_status():
             if existing:
                 doc = frappe.get_doc("CX3 Extension Status", existing)
                 old_profile = doc.current_profile
+                old_is_registered = doc.is_registered
             else:
                 doc = frappe.new_doc("CX3 Extension Status")
                 doc.extension = extension
                 old_profile = None
+                old_is_registered = None
+
+            editable = (
+                user.get("Enabled") not in (False, 0)
+                and user.get("AIAgent") not in (True, 1)
+            )
+            user_id = user.get("Id") or get_user_id_by_extension(extension)
+
+            # (1) 3CX logout → force the 3CX profile to "Custom 2" (Off Duty).
+            #     Frappe keeps the old value; the next sync reads Off Duty from 3CX.
+            if editable and not is_registered and mapped_profile != "Off Duty":
+                if not user_id:
+                    raise Exception(f"No 3CX user id for extension {extension}")
+                xapi_patch(
+                    f"/xapi/v1/Users({user_id})",
+                    {"CurrentProfileName": TARGET_RAW},
+                )
+
+            # (2) Was logged out, now logged in to 3CX → Available + queue login.
+            if editable and is_registered and old_is_registered == 0:
+                profile_name = "Available"
+                force_available = True
+                if raw_profile != "Available":
+                    if not user_id:
+                        raise Exception(f"No 3CX user id for extension {extension}")
+                    xapi_patch(
+                        f"/xapi/v1/Users({user_id})",
+                        {"CurrentProfileName": "Available"},
+                    )
 
             if (
-                old_profile
+                not force_available
+                and profile_name != "Off Duty"
+                and old_profile
                 and old_profile != profile_name
                 and extension in queue_members
                 and qs is not None
             ):
                 qs = get_fresh_queue_status(extension, qs)
 
-            target_queue_status = {True: "Logged In", False: "Logged Out"}.get(qs) if extension in queue_members else None
+            target_queue_status = (
+                {True: "Logged In", False: "Logged Out"}.get(qs)
+                if extension in queue_members
+                else None
+            )
 
             doc.display_name = display_name
             doc.agent_email = email
