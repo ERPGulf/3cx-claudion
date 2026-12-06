@@ -248,3 +248,9 @@ scheduler_events = {
 # 	"Logging DocType Name": 30  # days to retain logs
 # }
 
+
+# Live-DB customizations on the CX3 doctypes (export with: bench export-fixtures --app claudion_3cx)
+fixtures = [
+    {"doctype": "Custom DocPerm", "filters": [["parent", "in", ["CX3 Queue Log", "CX3 Status Log", "CX3 Extension Status"]]]},
+    {"doctype": "Property Setter", "filters": [["doc_type", "in", ["CX3 Queue Log", "CX3 Status Log", "CX3 Extension Status"]]]},
+]
